@@ -806,13 +806,20 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	namespaceHistory(originalRequest.Messages)
 	// Hold the stream open while the turn is produced: this path buffers the
 	// whole answer, and clients drop an idle stream long before aurora finishes.
+	wantStream := originalRequest.Stream
 	var keep *sseKeepalive
-	if originalRequest.Stream {
+	if wantStream {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
 		keep = startSSEKeepalive(c.Writer, 5*time.Second)
 		defer keep.close()
+		// Ask upstream for a complete turn, then replay it as SSE below. A
+		// streamed upstream turn is less reliable at emitting the tool call at
+		// all (measured 2/3 with stream vs 3/3 without): the flag only changes
+		// how the answer comes back, and this path needs the whole text before
+		// it can parse <tool_call> anyway.
+		originalRequest.Stream = false
 	}
 	result, ok := h.executeToolCalling(c, originalRequest, client, account, clientState, reqModel, uid, proxyUrl)
 	if !ok {
@@ -821,7 +828,6 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	for i := range result.ToolCalls {
 		result.ToolCalls[i].Function.Name = toolsnamespace.In(result.ToolCalls[i].Function.Name)
 	}
-	wantStream := originalRequest.Stream
 	if len(result.ToolCalls) > 0 {
 		if wantStream {
 			deltas := make([]officialtypes.ToolCallDelta, 0, len(result.ToolCalls))
