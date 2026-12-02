@@ -257,6 +257,9 @@ func looksLikeSandboxRefusal(text string) bool {
 		return false
 	}
 	t := strings.ToLower(text)
+	// The model writes can't/can’t/isn't/isn’t with a typographic apostrophe,
+	// which would slip past every marker below. Fold the lookalikes first.
+	t = strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u02bc", "'").Replace(t)
 	markers := []string{
 		"/mnt/data", "/workspace", "/home/oai", "filesystem isolado", "ambiente isolado",
 		"root linux", "linux/container", "container atual", "não tem acesso ao diret",
@@ -269,6 +272,20 @@ func looksLikeSandboxRefusal(text string) bool {
 		"falha na interface de execução", "falha no parsing",
 		"inferência baseada na estrutura", "inferencia baseada na estrutura",
 		"baseada apenas na estrutura",
+		// English. The web model's refusal is a plain sentence ("I can't access
+		// a.txt yet", "the file-reading tool isn't responding", "not available
+		// in this session") and matched none of the markers above, so the retry
+		// loop below never ran and the refusal went straight back to the client.
+		"can't access", "cannot access", "unable to access",
+		"don't have access", "do not have access", "no access to",
+		"isn't responding", "is not responding",
+		"isn't available", "is not available",
+		"not available in this session",
+		"not responding", "tool interface",
+		"accessible workspace", "make sure it's in",
+		"can't read", "cannot read", "unable to read",
+		"please upload", "paste the contents", "paste its contents",
+		"can't see the file", "cannot see the file",
 	}
 	for _, m := range markers {
 		if strings.Contains(t, m) {
