@@ -338,23 +338,20 @@ func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
 		}
 	}
 	if !hasFailure {
-		// A preamble is the other way this path fails: "I can read it, but I
-		// need to access a.txt first" states an intent and stops, with no
-		// failure word anywhere. With tools on the request and no tool call,
-		// that is not an answer either.
+		// A stall is the other way this path fails: the model narrates the
+		// work instead of doing it ("I'll inspect b.py and fix it", "I can
+		// read it, but I need to access a.txt first"). No failure word is
+		// present, so the shape test above lets it through, and the client
+		// gets prose with no call — the task silently ends.
+		//
+		// Match the first-person intent, not the verb: the list of verbs this
+		// model reaches for grows with every phrasing it invents, while the
+		// "I'll …"/"let me …" opening is how it always starts.
 		for _, w := range []string{
-			"i'll read", "i will read", "let me read", "i need to access",
-			"need to access", "let me access", "i'll access", "i will access",
-			"let me open", "i'll open", "let me check the file", "i'll check the file",
-			"let me look", "i'll look", "let me retrieve", "i'll retrieve",
-			"first i", "one moment", "let me get",
-			"once you", "after you", "when you run", "you run the", "you'll need to run",
-			"in your workspace", "run the file", "trigger the", "need you to",
-			"i'll inspect", "i will inspect", "i'll correct", "i will correct",
-			"i'll fix", "i will fix", "i'll update", "i will update",
-			"i'll modify", "i will modify", "i'll apply", "i will apply",
-			"i'll verify", "i will verify", "let me inspect", "let me fix",
-			"let me update", "let me verify", "let me apply",
+			"i'll ", "i will ", "let me ", "i can ", "i'm going to ", "i am going to ",
+			"i need to ", "first i ", "one moment", "once you", "after you",
+			"when you run", "in your workspace", "run the file", "trigger the",
+			"need you to",
 		} {
 			if strings.Contains(t, w) {
 				return true
