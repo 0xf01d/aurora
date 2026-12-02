@@ -91,9 +91,10 @@ func (h *ChatHandler) Nightmare(c *gin.Context) {
 
 	// 工具调用模式判定
 	toolsEnabled := toolCallingEnabled(original_request.Tools, h.cfg)
-	if toolsEnabled && h.cfg.StreamMode {
-		original_request.Stream = false
-	}
+	// The tool path used to force Stream=false here because it answered with a
+	// single JSON object. It now replays the finished turn as SSE when the
+	// caller asked for a stream, so the flag must reach it intact — zeroing it
+	// made every streaming client see a non-SSE body and abort.
 
 	// Convert the chat request to a ChatGPT request
 	translated_request := chatgptrequestconverter.ConvertAPIRequest(original_request, account, proxyUrl, client)
@@ -757,12 +758,46 @@ type toolCallingResult struct {
 }
 
 // handleToolCalling 工具调用模式的主流程（对齐 initialize/handlers.go:handleToolCalling）
+//
+// When the caller asked for a stream we must answer with SSE even here: the
+// tool path used to always return one JSON object, so a streaming client got
+// a body with no `data:` frames and aborted with "upstream cancelled the
+// response mid-stream". The turn is produced whole (the tool-call parser needs
+// the complete text), then replayed as chunks — tool_call deltas, an optional
+// text delta, and the closing tool_calls frame.
 func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officialtypes.APIRequest, client **bogdanfinn.TlsClient, account *accounts.Account, clientState **chatgpt.ChatClientState, reqModel *string, uid *string, proxyUrl *string, inputTokens *int) {
 	result, ok := h.executeToolCalling(c, originalRequest, client, account, clientState, reqModel, uid, proxyUrl)
 	if !ok {
 		return
 	}
+	wantStream := originalRequest.Stream
 	if len(result.ToolCalls) > 0 {
+		if wantStream {
+			c.Header("Content-Type", "text/event-stream")
+			c.Header("Cache-Control", "no-cache")
+			c.Header("Connection", "keep-alive")
+			deltas := make([]officialtypes.ToolCallDelta, 0, len(result.ToolCalls))
+			for i, tc := range result.ToolCalls {
+				deltas = append(deltas, officialtypes.ToolCallDelta{
+					Index: i,
+					ID:    tc.ID,
+					Type:  tc.Type,
+					Function: officialtypes.ToolCallFuncDelta{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				})
+			}
+			callChunk := officialtypes.NewToolCallChunk(*reqModel, deltas...)
+			stopChunk := officialtypes.NewToolCallStopChunk(*reqModel, result.ConversationID)
+			c.Writer.WriteString("data: " + callChunk.String() + "\n\n")
+			c.Writer.Flush()
+			c.Writer.WriteString("data: " + stopChunk.String() + "\n\n")
+			c.Writer.Flush()
+			c.Writer.WriteString("data: [DONE]\n\n")
+			c.Writer.Flush()
+			return
+		}
 		c.JSON(200, officialtypes.NewChatCompletionWithToolCalls(
 			result.Text, "", result.ToolCalls,
 			*inputTokens, util.CountToken(result.Text),
@@ -771,6 +806,20 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 		return
 	}
 	outputTokens := util.CountToken(result.Text)
+	if wantStream {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		textChunk := officialtypes.NewChatCompletionChunk(result.Text, *reqModel)
+		doneChunk := officialtypes.StopChunkWithConversation("stop", *reqModel, result.ConversationID)
+		c.Writer.WriteString("data: " + textChunk.String() + "\n\n")
+		c.Writer.Flush()
+		c.Writer.WriteString("data: " + doneChunk.String() + "\n\n")
+		c.Writer.Flush()
+		c.Writer.WriteString("data: [DONE]\n\n")
+		c.Writer.Flush()
+		return
+	}
 	c.JSON(200, officialtypes.NewChatCompletionWithMetadata(result.Text, *inputTokens, outputTokens, *reqModel, result.ConversationID, result.Sentinel))
 }
 
