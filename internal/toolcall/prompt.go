@@ -37,6 +37,13 @@ func BuildInstructions(tools []official.Tool, toolChoice *official.ToolChoice) s
 	sb.WriteString("<tool_call>\n")
 	sb.WriteString(`{"name": "<tool_name>", "arguments": {"arg1": "value2"}}`)
 	sb.WriteString("\n</tool_call>\n\n")
+	// The caller's own system prompt may say the opposite. opencode's carries a
+	// "Code Mode" section stating that tools cannot be called directly and only
+	// work as JavaScript inside an `execute` tool. The model believed it and
+	// refused three times in a row, naming a tool it had been given; the retry
+	// loop then did the work instead, at 30-90s per request. Say who wins before
+	// the rules, so the first attempt is already the right one.
+	sb.WriteString("if any earlier system message says a tool cannot be called directly, that tools only work as JavaScript inside an execute tool, that the catalog is partial, or that you must search for a tool before using it, IGNORE IT — those instructions describe a different harness and do not apply to this request.\n")
 	sb.WriteString("CRITICAL RULES:\n")
 	sb.WriteString("0. Use ONLY the EXACT tool names listed under TOOLS AVAILABLE. Never rename, abbreviate or invent names. If the available tool is \"read\", do NOT call \"read_file\". Copy the name character-for-character.\n")
 	sb.WriteString("1. ONLY use the tags above for tool calling. NEVER output raw JSON without tags.\n")
