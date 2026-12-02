@@ -16,6 +16,7 @@ import (
 	"aurora/internal/config"
 	"aurora/internal/httpstream"
 	"aurora/internal/toolcall"
+	"aurora/internal/toolsnamespace"
 	chatgpt_types "aurora/typings/chatgpt"
 	officialtypes "aurora/typings/official"
 	"aurora/util"
@@ -757,6 +758,35 @@ type toolCallingResult struct {
 	Sentinel       []map[string]interface{}
 }
 
+// namespaceTools rewrites the caller's tool names into the prefixed namespace.
+// Schemas are untouched: only the name the model sees changes.
+func namespaceTools(tools []officialtypes.Tool) []officialtypes.Tool {
+	if len(tools) == 0 {
+		return tools
+	}
+	out := make([]officialtypes.Tool, len(tools))
+	copy(out, tools)
+	for i := range out {
+		out[i].Function.Name = toolsnamespace.Out(out[i].Function.Name)
+	}
+	return out
+}
+
+// unnamespaceMessages undoes the prefix on tool-result messages, so the model
+// sees the same name in the history that its own call used.
+func unnamespaceMessages(messages []officialtypes.APIMessage) {
+	for i := range messages {
+		if messages[i].IsToolResult() {
+			messages[i].Name = toolsnamespace.In(messages[i].Name)
+		}
+		if messages[i].HasToolCalls() {
+			for j := range messages[i].ToolCalls {
+				messages[i].ToolCalls[j].Function.Name = toolsnamespace.In(messages[i].ToolCalls[j].Function.Name)
+			}
+		}
+	}
+}
+
 // handleToolCalling 工具调用模式的主流程（对齐 initialize/handlers.go:handleToolCalling）
 //
 // When the caller asked for a stream we must answer with SSE even here: the
@@ -766,9 +796,18 @@ type toolCallingResult struct {
 // the complete text), then replayed as chunks — tool_call deltas, an optional
 // text delta, and the closing tool_calls frame.
 func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officialtypes.APIRequest, client **bogdanfinn.TlsClient, account *accounts.Account, clientState **chatgpt.ChatClientState, reqModel *string, uid *string, proxyUrl *string, inputTokens *int) {
+	// The web product has its own tools (read, glob, grep, write, shell...).
+	// Offering a caller tool under one of those names makes the model treat the
+	// native one as meant, so every caller tool travels under a prefix and the
+	// prefix is stripped again in everything we hand back.
+	originalRequest.Tools = namespaceTools(originalRequest.Tools)
+	unnamespaceMessages(originalRequest.Messages)
 	result, ok := h.executeToolCalling(c, originalRequest, client, account, clientState, reqModel, uid, proxyUrl)
 	if !ok {
 		return
+	}
+	for i := range result.ToolCalls {
+		result.ToolCalls[i].Function.Name = toolsnamespace.In(result.ToolCalls[i].Function.Name)
 	}
 	wantStream := originalRequest.Stream
 	if len(result.ToolCalls) > 0 {
