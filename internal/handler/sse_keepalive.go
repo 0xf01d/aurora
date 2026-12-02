@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	officialtypes "aurora/typings/official"
 )
 
 // sseKeepalive holds a streaming response open while the answer is produced.
@@ -15,8 +17,11 @@ import (
 // enforce a stream idle timeout close the connection long before that — opencode
 // did, and the abort surfaced as "the file-reading tool isn't responding".
 //
-// Comment frames (a line starting with ':') are valid SSE that every parser
-// ignores, so they keep the socket alive without inventing content.
+// The frame is a real `data:` chunk carrying an empty delta, NOT an SSE comment.
+// Comments are legal and every parser ignores them, but the gateway between the
+// client and aurora parses SSE events and forwards only data payloads: a comment
+// never reached the client, so the client still timed out on response headers.
+// An empty delta changes nothing for the client and travels the normal path.
 //
 // The first frame is only written on the first tick. A turn that finishes
 // sooner never touches the response, which leaves the normal JSON error path
@@ -29,19 +34,17 @@ type sseKeepalive struct {
 	once sync.Once
 }
 
-func startSSEKeepalive(w gin.ResponseWriter, interval time.Duration) *sseKeepalive {
+func startSSEKeepalive(w gin.ResponseWriter, model string, interval time.Duration) *sseKeepalive {
 	k := &sseKeepalive{w: w, tick: time.NewTicker(interval), stop: make(chan struct{})}
+	chunk := officialtypes.NewChatCompletionChunk("", model)
+	frame := "data: " + chunk.String() + "\n\n"
 	go func() {
 		for {
 			select {
 			case <-k.stop:
 				return
 			case <-k.tick.C:
-				k.mu.Lock()
-				if _, err := k.w.WriteString(": keepalive\n\n"); err == nil {
-					k.w.Flush()
-				}
-				k.mu.Unlock()
+				k.write(frame)
 			}
 		}
 	}()

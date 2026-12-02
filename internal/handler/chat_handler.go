@@ -812,7 +812,7 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
-		keep = startSSEKeepalive(c.Writer, 5*time.Second)
+		keep = startSSEKeepalive(c.Writer, *reqModel, 5*time.Second)
 		defer keep.close()
 		// Ask upstream for a complete turn, then replay it as SSE below. A
 		// streamed upstream turn is less reliable at emitting the tool call at
