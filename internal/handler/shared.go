@@ -331,6 +331,23 @@ func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
 		}
 	}
 	if !hasFailure {
+		// A preamble is the other way this path fails: "I can read it, but I
+		// need to access a.txt first" states an intent and stops, with no
+		// failure word anywhere. With tools on the request and no tool call,
+		// that is not an answer either.
+		for _, w := range []string{
+			"i'll read", "i will read", "let me read", "i need to access",
+			"need to access", "let me access", "i'll access", "i will access",
+			"let me open", "i'll open", "let me check the file", "i'll check the file",
+			"let me look", "i'll look", "let me retrieve", "i'll retrieve",
+			"first i", "one moment", "let me get",
+			"once you", "after you", "when you run", "you run the", "you'll need to run",
+			"in your workspace", "run the file", "trigger the", "need you to",
+		} {
+			if strings.Contains(t, w) {
+				return true
+			}
+		}
 		return false
 	}
 	for _, w := range subject {
