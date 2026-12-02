@@ -209,8 +209,8 @@ func contains(haystack []string, needle string) bool {
 
 // StreamToToolCallDeltas 把完整 ToolCall 列表切成 OpenAI 流式协议需要的
 // 多个 delta chunk(按出现顺序):
-//   1) 先发 {index, id, type, function.name}
-//   2) 再发 {index, function.arguments(分片)}
+//  1. 先发 {index, id, type, function.name}
+//  2. 再发 {index, function.arguments(分片)}
 //
 // 返回的每个元素对应一个 SSE chunk 的 delta.tool_calls 数组(每条只有一项)。
 func StreamToToolCallDeltas(calls []official.ToolCall) [][]official.ToolCallDelta {

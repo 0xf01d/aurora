@@ -44,6 +44,7 @@ func BuildInstructions(tools []official.Tool, toolChoice *official.ToolChoice) s
 	sb.WriteString("3. Do NOT output any other text after your <tool_call> blocks. Wait for the tool response.\n")
 	sb.WriteString("4. The JSON inside the tags MUST be valid and include the 'arguments' field.\n")
 	sb.WriteString("5. If you need to use a tool, do it IMMEDIATELY without preamble.\n")
+	sb.WriteString("5b. A tool result is NOT the end of the task. After each result, check whether the user's request is fully done: if another step is needed (edit the file you just read, run the command, verify the output), emit the next <tool_call> immediately. Never reply with a description of the change you would make — make it. Describing the fix without applying it counts as failing the task.\n")
 	sb.WriteString("6. DO NOT use your internal/native Python tool, Advanced Data Analysis, or Code Interpreter. They run in a remote sandbox on your servers and have NO access to the user's workspace. You MUST use ONLY the custom tools listed under TOOLS AVAILABLE.\n")
 	// Naming the tools here used to be a hardcoded list ("glob", "read", "grep",
 	// "bash") — the exact names of the web UI's own native tools, and therefore
