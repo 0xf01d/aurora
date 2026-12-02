@@ -349,6 +349,11 @@ func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
 			"first i", "one moment", "let me get",
 			"once you", "after you", "when you run", "you run the", "you'll need to run",
 			"in your workspace", "run the file", "trigger the", "need you to",
+			"i'll inspect", "i will inspect", "i'll correct", "i will correct",
+			"i'll fix", "i will fix", "i'll update", "i will update",
+			"i'll modify", "i will modify", "i'll apply", "i will apply",
+			"i'll verify", "i will verify", "let me inspect", "let me fix",
+			"let me update", "let me verify", "let me apply",
 		} {
 			if strings.Contains(t, w) {
 				return true
