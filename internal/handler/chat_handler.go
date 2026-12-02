@@ -772,16 +772,18 @@ func namespaceTools(tools []officialtypes.Tool) []officialtypes.Tool {
 	return out
 }
 
-// unnamespaceMessages undoes the prefix on tool-result messages, so the model
-// sees the same name in the history that its own call used.
-func unnamespaceMessages(messages []officialtypes.APIMessage) {
+// namespaceHistory rewrites tool names in the conversation history into the
+// prefixed namespace. The history must agree with the prompt: a model told the
+// tool is `ext_read` that then sees `<tool_call>{"name":"read"}` in an earlier
+// assistant turn learns the wrong name and stops calling anything.
+func namespaceHistory(messages []officialtypes.APIMessage) {
 	for i := range messages {
 		if messages[i].IsToolResult() {
-			messages[i].Name = toolsnamespace.In(messages[i].Name)
+			messages[i].Name = toolsnamespace.Out(messages[i].Name)
 		}
 		if messages[i].HasToolCalls() {
 			for j := range messages[i].ToolCalls {
-				messages[i].ToolCalls[j].Function.Name = toolsnamespace.In(messages[i].ToolCalls[j].Function.Name)
+				messages[i].ToolCalls[j].Function.Name = toolsnamespace.Out(messages[i].ToolCalls[j].Function.Name)
 			}
 		}
 	}
@@ -801,7 +803,7 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	// native one as meant, so every caller tool travels under a prefix and the
 	// prefix is stripped again in everything we hand back.
 	originalRequest.Tools = namespaceTools(originalRequest.Tools)
-	unnamespaceMessages(originalRequest.Messages)
+	namespaceHistory(originalRequest.Messages)
 	result, ok := h.executeToolCalling(c, originalRequest, client, account, clientState, reqModel, uid, proxyUrl)
 	if !ok {
 		return
