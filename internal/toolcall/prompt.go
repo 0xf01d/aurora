@@ -44,7 +44,12 @@ func BuildInstructions(tools []official.Tool, toolChoice *official.ToolChoice) s
 	sb.WriteString("3. Do NOT output any other text after your <tool_call> blocks. Wait for the tool response.\n")
 	sb.WriteString("4. The JSON inside the tags MUST be valid and include the 'arguments' field.\n")
 	sb.WriteString("5. If you need to use a tool, do it IMMEDIATELY without preamble.\n")
-	sb.WriteString("6. DO NOT use your internal/native Python tool, Advanced Data Analysis, or Code Interpreter. They run in a remote sandbox on your servers and have NO access to the user's workspace. You MUST use ONLY the custom tools listed under TOOLS AVAILABLE (like 'glob', 'read', 'grep', or 'bash').\n")
+	sb.WriteString("6. DO NOT use your internal/native Python tool, Advanced Data Analysis, or Code Interpreter. They run in a remote sandbox on your servers and have NO access to the user's workspace. You MUST use ONLY the custom tools listed under TOOLS AVAILABLE.\n")
+	// Naming the tools here used to be a hardcoded list ("glob", "read", "grep",
+	// "bash") — the exact names of the web UI's own native tools, and therefore
+	// the one thing the model must not reach for once caller tools are
+	// namespaced. Quote the real names from this request instead.
+	fmt.Fprintf(&sb, "In this request those are: %s. Do not call any other tool name.\n", toolNameList(tools))
 	if forced := toolChoice.ForcedFunctionName(); forced != "" {
 		fmt.Fprintf(&sb, "\nCRITICAL: You MUST call the tool %q in this response. Do not call any other tool, and do not produce a final answer without calling it first.\n", forced)
 	} else if toolChoice != nil && toolChoice.IsForcedNone() {
@@ -54,6 +59,17 @@ func BuildInstructions(tools []official.Tool, toolChoice *official.ToolChoice) s
 }
 
 // compactToolsPrompt 把工具列表渲染成人可读的多行描述。
+// toolNameList renders the caller's tool names as a quoted, comma-separated
+// list. The prompt used to hardcode example names, which is how it ended up
+// telling the model to reach for the web UI's own native tools.
+func toolNameList(tools []official.Tool) string {
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		names = append(names, fmt.Sprintf("%q", t.Function.Name))
+	}
+	return strings.Join(names, ", ")
+}
+
 func compactToolsPrompt(tools []official.Tool) string {
 	var sb strings.Builder
 	for _, t := range tools {
@@ -183,7 +199,7 @@ func ExtractWorkingDir(messages []official.APIMessage) string {
 // 用 lastRole 决定上下文:
 //   - tool   : 提醒把 tool 输出当 ground truth,继续调用或总结
 //   - user   : 区分 coding 任务与非 coding 任务(CODER 指令仅对疑似 coding 任务注入,
-//              否则只给温和的协议提示,避免把普通对话/算术任务逼成空回复)
+//     否则只给温和的协议提示,避免把普通对话/算术任务逼成空回复)
 //   - 其他   : 返回空
 func FinalNudge(tools []official.Tool, messages []official.APIMessage) string {
 	if len(tools) == 0 || len(messages) == 0 {
