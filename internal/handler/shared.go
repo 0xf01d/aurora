@@ -295,6 +295,52 @@ func looksLikeSandboxRefusal(text string) bool {
 	return false
 }
 
+// looksLikeToolRefusal reports whether a reply with tools on the request is a
+// refusal to call them rather than an answer.
+//
+// An enumeration of phrasings never keeps up — the model says "I can't access
+// a.txt", then "I couldn't access `ext_read`", then "the file-reading tool
+// isn't responding". What stays constant is the shape: a negation or failure
+// word next to the thing it declined to do. Match that, not the sentence.
+func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
+	if text == "" {
+		return false
+	}
+	if looksLikeSandboxRefusal(text) {
+		return true
+	}
+	t := strings.ToLower(strings.NewReplacer(
+		"\u2019", "'", "\u2018", "'", "\u02bc", "'", "`", "", "\"", "",
+	).Replace(text))
+	failure := []string{
+		"can't", "cannot", "couldn't", "could not", "unable", "not able",
+		"don't have", "do not have", "no longer", "isn't", "is not", "aren't",
+		"failed", "failing", "not available", "not responding", "not permitted",
+		"denied", "disabled", "not working", "no access",
+	}
+	subject := []string{
+		"access", "read", "open", "find", "locate", "run", "execute",
+		"respond", "available", "permission", "workspace", "interface",
+		"file", "tool", "sandbox", "environment",
+	}
+	hasFailure := false
+	for _, w := range failure {
+		if strings.Contains(t, w) {
+			hasFailure = true
+			break
+		}
+	}
+	if !hasFailure {
+		return false
+	}
+	for _, w := range subject {
+		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // appendToolDebugLog 把每次工具解析的输入文本和解析结果写入日志文件
 func appendToolDebugLog(path string, attempt int, text string, calls []officialtypes.ToolCall) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)

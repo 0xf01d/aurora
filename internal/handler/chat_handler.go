@@ -965,7 +965,7 @@ func (h *ChatHandler) executeToolCalling(c *gin.Context, originalRequest *offici
 			lastToolCalls = calls
 			break
 		}
-		if !looksLikeSandboxRefusal(result.Text) {
+		if !looksLikeToolRefusal(result.Text, tools) {
 			break
 		}
 		if attempt < maxRefusalRetries-1 {
