@@ -317,6 +317,12 @@ func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
 		"don't have", "do not have", "no longer", "isn't", "is not", "aren't",
 		"failed", "failing", "not available", "not responding", "not permitted",
 		"denied", "disabled", "not working", "no access",
+		// Past tense and perfect forms: "I wasn't able to access b.py",
+		// "I haven't opened the file yet". Every one of these reached the
+		// client as an answer before it was listed here.
+		"wasn't", "was not", "weren't", "were not", "haven't", "have not",
+		"hasn't", "has not", "didn't", "did not", "doesn't", "does not",
+		"won't be able", "will not be able", "can not",
 	}
 	subject := []string{
 		"access", "read", "open", "find", "locate", "run", "execute",
