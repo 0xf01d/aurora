@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -449,4 +450,57 @@ func responsesCompletedEvent(resp officialtypes.ResponsesResponse) string {
 	}
 	b, _ := json.Marshal(evt)
 	return string(b)
+}
+
+// invalidToolArguments reports the first call that cannot possibly run: an
+// unknown tool name, or arguments that omit a required parameter.
+//
+// The model invents parameter names — it called ext_read with {"path": "b.py"}
+// when the schema says filePath — and the client rejects that call, so the turn
+// is lost even though a <tool_call> was produced. Checking against the schema
+// the client itself sent turns that into a retry instead of a dead end.
+func invalidToolArguments(calls []officialtypes.ToolCall, tools []officialtypes.Tool) string {
+	schemas := make(map[string]struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}, len(tools))
+	for _, t := range tools {
+		if t.Type != "function" || len(t.Function.Parameters) == 0 {
+			continue
+		}
+		var s struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Type string `json:"type"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(t.Function.Parameters, &s); err == nil {
+			schemas[t.Function.Name] = s
+		}
+	}
+	for _, call := range calls {
+		s, ok := schemas[call.Function.Name]
+		if !ok {
+			continue // unknown or schema-less tool: leave it to the client
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+			return fmt.Sprintf("%s was called with arguments that are not a JSON object: %s", call.Function.Name, call.Function.Arguments)
+		}
+		for _, req := range s.Required {
+			if _, present := args[req]; present {
+				continue
+			}
+			names := make([]string, 0, len(s.Properties))
+			for name := range s.Properties {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return fmt.Sprintf("%s requires the parameter %q and accepts exactly: %s. You passed: %s",
+				call.Function.Name, req, strings.Join(names, ", "), call.Function.Arguments)
+		}
+	}
+	return ""
 }
