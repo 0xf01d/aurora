@@ -804,6 +804,16 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	// prefix is stripped again in everything we hand back.
 	originalRequest.Tools = namespaceTools(originalRequest.Tools)
 	namespaceHistory(originalRequest.Messages)
+	// Hold the stream open while the turn is produced: this path buffers the
+	// whole answer, and clients drop an idle stream long before aurora finishes.
+	var keep *sseKeepalive
+	if originalRequest.Stream {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		keep = startSSEKeepalive(c.Writer, 5*time.Second)
+		defer keep.close()
+	}
 	result, ok := h.executeToolCalling(c, originalRequest, client, account, clientState, reqModel, uid, proxyUrl)
 	if !ok {
 		return
@@ -814,9 +824,6 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	wantStream := originalRequest.Stream
 	if len(result.ToolCalls) > 0 {
 		if wantStream {
-			c.Header("Content-Type", "text/event-stream")
-			c.Header("Cache-Control", "no-cache")
-			c.Header("Connection", "keep-alive")
 			deltas := make([]officialtypes.ToolCallDelta, 0, len(result.ToolCalls))
 			for i, tc := range result.ToolCalls {
 				deltas = append(deltas, officialtypes.ToolCallDelta{
@@ -831,12 +838,9 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 			}
 			callChunk := officialtypes.NewToolCallChunk(*reqModel, deltas...)
 			stopChunk := officialtypes.NewToolCallStopChunk(*reqModel, result.ConversationID)
-			c.Writer.WriteString("data: " + callChunk.String() + "\n\n")
-			c.Writer.Flush()
-			c.Writer.WriteString("data: " + stopChunk.String() + "\n\n")
-			c.Writer.Flush()
-			c.Writer.WriteString("data: [DONE]\n\n")
-			c.Writer.Flush()
+			keep.write("data: " + callChunk.String() + "\n\n")
+			keep.write("data: " + stopChunk.String() + "\n\n")
+			keep.write("data: [DONE]\n\n")
 			return
 		}
 		c.JSON(200, officialtypes.NewChatCompletionWithToolCalls(
@@ -848,17 +852,11 @@ func (h *ChatHandler) handleToolCalling(c *gin.Context, originalRequest *officia
 	}
 	outputTokens := util.CountToken(result.Text)
 	if wantStream {
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
 		textChunk := officialtypes.NewChatCompletionChunk(result.Text, *reqModel)
 		doneChunk := officialtypes.StopChunkWithConversation("stop", *reqModel, result.ConversationID)
-		c.Writer.WriteString("data: " + textChunk.String() + "\n\n")
-		c.Writer.Flush()
-		c.Writer.WriteString("data: " + doneChunk.String() + "\n\n")
-		c.Writer.Flush()
-		c.Writer.WriteString("data: [DONE]\n\n")
-		c.Writer.Flush()
+		keep.write("data: " + textChunk.String() + "\n\n")
+		keep.write("data: " + doneChunk.String() + "\n\n")
+		keep.write("data: [DONE]\n\n")
 		return
 	}
 	c.JSON(200, officialtypes.NewChatCompletionWithMetadata(result.Text, *inputTokens, outputTokens, *reqModel, result.ConversationID, result.Sentinel))
