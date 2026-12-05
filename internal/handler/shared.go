@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -257,6 +258,9 @@ func looksLikeSandboxRefusal(text string) bool {
 		return false
 	}
 	t := strings.ToLower(text)
+	// The model writes can't/can’t/isn't/isn’t with a typographic apostrophe,
+	// which would slip past every marker below. Fold the lookalikes first.
+	t = strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u02bc", "'").Replace(t)
 	markers := []string{
 		"/mnt/data", "/workspace", "/home/oai", "filesystem isolado", "ambiente isolado",
 		"root linux", "linux/container", "container atual", "não tem acesso ao diret",
@@ -269,9 +273,94 @@ func looksLikeSandboxRefusal(text string) bool {
 		"falha na interface de execução", "falha no parsing",
 		"inferência baseada na estrutura", "inferencia baseada na estrutura",
 		"baseada apenas na estrutura",
+		// English. The web model's refusal is a plain sentence ("I can't access
+		// a.txt yet", "the file-reading tool isn't responding", "not available
+		// in this session") and matched none of the markers above, so the retry
+		// loop below never ran and the refusal went straight back to the client.
+		"can't access", "cannot access", "unable to access",
+		"don't have access", "do not have access", "no access to",
+		"isn't responding", "is not responding",
+		"isn't available", "is not available",
+		"not available in this session",
+		"not responding", "tool interface",
+		"accessible workspace", "make sure it's in",
+		"can't read", "cannot read", "unable to read",
+		"please upload", "paste the contents", "paste its contents",
+		"can't see the file", "cannot see the file",
 	}
 	for _, m := range markers {
 		if strings.Contains(t, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikeToolRefusal reports whether a reply with tools on the request is a
+// refusal to call them rather than an answer.
+//
+// An enumeration of phrasings never keeps up — the model says "I can't access
+// a.txt", then "I couldn't access `ext_read`", then "the file-reading tool
+// isn't responding". What stays constant is the shape: a negation or failure
+// word next to the thing it declined to do. Match that, not the sentence.
+func looksLikeToolRefusal(text string, tools []officialtypes.Tool) bool {
+	if text == "" {
+		return false
+	}
+	if looksLikeSandboxRefusal(text) {
+		return true
+	}
+	t := strings.ToLower(strings.NewReplacer(
+		"\u2019", "'", "\u2018", "'", "\u02bc", "'", "`", "", "\"", "",
+	).Replace(text))
+	failure := []string{
+		"can't", "cannot", "couldn't", "could not", "unable", "not able",
+		"don't have", "do not have", "no longer", "isn't", "is not", "aren't",
+		"failed", "failing", "not available", "not responding", "not permitted",
+		"denied", "disabled", "not working", "no access",
+		// Past tense and perfect forms: "I wasn't able to access b.py",
+		// "I haven't opened the file yet". Every one of these reached the
+		// client as an answer before it was listed here.
+		"wasn't", "was not", "weren't", "were not", "haven't", "have not",
+		"hasn't", "has not", "didn't", "did not", "doesn't", "does not",
+		"won't be able", "will not be able", "can not",
+	}
+	subject := []string{
+		"access", "read", "open", "find", "locate", "run", "execute",
+		"respond", "available", "permission", "workspace", "interface",
+		"file", "tool", "sandbox", "environment",
+	}
+	hasFailure := false
+	for _, w := range failure {
+		if strings.Contains(t, w) {
+			hasFailure = true
+			break
+		}
+	}
+	if !hasFailure {
+		// A stall is the other way this path fails: the model narrates the
+		// work instead of doing it ("I'll inspect b.py and fix it", "I can
+		// read it, but I need to access a.txt first"). No failure word is
+		// present, so the shape test above lets it through, and the client
+		// gets prose with no call — the task silently ends.
+		//
+		// Match the first-person intent, not the verb: the list of verbs this
+		// model reaches for grows with every phrasing it invents, while the
+		// "I'll …"/"let me …" opening is how it always starts.
+		for _, w := range []string{
+			"i'll ", "i will ", "let me ", "i can ", "i'm going to ", "i am going to ",
+			"i need to ", "first i ", "one moment", "once you", "after you",
+			"when you run", "in your workspace", "run the file", "trigger the",
+			"need you to",
+		} {
+			if strings.Contains(t, w) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, w := range subject {
+		if strings.Contains(t, w) {
 			return true
 		}
 	}
@@ -358,4 +447,57 @@ func responsesCompletedEvent(resp officialtypes.ResponsesResponse) string {
 	}
 	b, _ := json.Marshal(evt)
 	return string(b)
+}
+
+// invalidToolArguments reports the first call that cannot possibly run: an
+// unknown tool name, or arguments that omit a required parameter.
+//
+// The model invents parameter names — it called ext_read with {"path": "b.py"}
+// when the schema says filePath — and the client rejects that call, so the turn
+// is lost even though a <tool_call> was produced. Checking against the schema
+// the client itself sent turns that into a retry instead of a dead end.
+func invalidToolArguments(calls []officialtypes.ToolCall, tools []officialtypes.Tool) string {
+	schemas := make(map[string]struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}, len(tools))
+	for _, t := range tools {
+		if t.Type != "function" || len(t.Function.Parameters) == 0 {
+			continue
+		}
+		var s struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Type string `json:"type"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(t.Function.Parameters, &s); err == nil {
+			schemas[t.Function.Name] = s
+		}
+	}
+	for _, call := range calls {
+		s, ok := schemas[call.Function.Name]
+		if !ok {
+			continue // unknown or schema-less tool: leave it to the client
+		}
+		var args map[string]any
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+			return fmt.Sprintf("%s was called with arguments that are not a JSON object: %s", call.Function.Name, call.Function.Arguments)
+		}
+		for _, req := range s.Required {
+			if _, present := args[req]; present {
+				continue
+			}
+			names := make([]string, 0, len(s.Properties))
+			for name := range s.Properties {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return fmt.Sprintf("%s requires the parameter %q and accepts exactly: %s. You passed: %s",
+				call.Function.Name, req, strings.Join(names, ", "), call.Function.Arguments)
+		}
+	}
+	return ""
 }
